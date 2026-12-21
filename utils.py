@@ -2,37 +2,31 @@ import re
 
 
 def parse_log(log: str | None) -> dict[str, str]:
-    """
-    Parser for pytest test logs.
+    """Parse pytest's short test summary into the dataset's test-name mapping.
 
-    Args:
-        log (str): log content
-    Returns:
-        dict: test case to test status mapping
+    Only a leading status token determines the outcome: failure messages can
+    themselves contain words such as PASSED. Preserve the legacy test-name
+    format (the path is omitted) used by expected_output_json.
     """
-    if log is None:
+    if log is None or "short test summary info" not in log:
         return {}
-    test_status_map = {}
-    if "short test summary info" not in log:
-        return test_status_map
-    log = log.split("short test summary info")[1]
-    log = log.strip()
-    log_lines = log.split("\n")
-    for line in log_lines:
-        if "PASSED" in line:
-            test_name = ".".join(line.split("::")[1:])
-            test_status_map[test_name] = "PASSED"
-        elif "FAILED" in line:
-            test_name = ".".join(line.split("::")[1:]).split(" - ")[0]
-            test_status_map[test_name] = "FAILED"
-        elif "ERROR" in line:
-            try:
-                test_name = ".".join(line.split("::")[1:])
-            except IndexError:
-                test_name = line
-            test_name = test_name.split(" - ")[0]
-            test_status_map[test_name] = "ERROR"
-    return test_status_map
+    summary = log.split("short test summary info", 1)[1]
+    results = {}
+    # A pass followed by a teardown error must not be scored as a pass.
+    priority = {"PASSED": 0, "FAILED": 1, "ERROR": 2}
+    for line in summary.splitlines():
+        line = re.sub(r"\x1b\[[0-9;]*m", "", line).strip()
+        match = re.match(r"^(PASSED|FAILED|ERROR)\s+(.+)$", line)
+        if not match:
+            continue
+        status, nodeid = match.groups()
+        nodeid = nodeid.split(" - ", 1)[0]
+        name = ".".join(nodeid.split("::")[1:])
+        if not name:
+            continue
+        if name not in results or priority[status] > priority[results[name]]:
+            results[name] = status
+    return results
 
 
 # Function to remove ANSI escape codes
